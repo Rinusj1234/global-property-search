@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>Upkeep Handyman | Global Property Investment Platform</title>
+
+    <!-- jsPDF + html2canvas (used for PDF generation) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"/>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+
+    <style>
+        /* ... (keep existing styles) ... */
+        
+        /* New style for auto-scraping notification */
+        .auto-scraping-notification {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--gradient-primary);
+            color: white;
+            padding: 12px 20px;
+            border-radius: 8px;
+            box-shadow: var(--shadow-lg);
+            z-index: 3000;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+    </style>
+</head>
+<body>
+    <!-- ... (keep existing HTML structure) ... -->
+
+    <script>
+    (function(){
+        // -- Helpers --
+        const $ = sel => document.querySelector(sel);
+        const $$ = sel => Array.from(document.querySelectorAll(sel));
+        function showToast(message, type = '') {
+            const t = document.getElementById('toast');
+            t.textContent = message;
+            t.className = 'toast';
+            if (type) t.classList.add(type);
+            t.classList.add('show');
+            setTimeout(()=> t.classList.remove('show'), 3500);
+        }
+
+        // -- Data: properties dataset --
+        let properties = [];
+
+        // -- Currency conversion --
+        let exchangeRates = { USD:0.055, GBP:0.045, EUR:0.052 }; // fallback rates (ZAR -> currency)
+        let currentCurrency = 'ZAR'; // ZAR by default
+        let lastCurrencyUpdate = null;
+
+        // Auto-scrape properties on page load
+        async function autoScrapePropertiesOnLoad() {
+            // Show notification
+            const notification = document.createElement('div');
+            notification.className = 'auto-scraping-notification';
+            notification.innerHTML = '<span class="spinner"></span> Auto-scraping properties...';
+            document.body.appendChild(notification);
+            
+            try {
+                // Call OpenRouter API to get real property data
+                const response = await callOpenRouterAPI("Find exclusive real estate properties in South Africa and globally with current market data. Return the data in a structured format with properties that have id, title, country, type, roi, price, bedrooms, image, built, and description fields.");
+                
+                if (response && response.success) {
+                    try {
+                        // Try to extract JSON from the response
+                        const message = response.data.message;
+                        const jsonMatch = message.match(/\[[\s\S]*\]/);
+                        
+                        if (jsonMatch) {
+                            const scrapedProperties = JSON.parse(jsonMatch[0]);
+                            
+                            // Ensure all images are properly formatted
+                            scrapedProperties.forEach(prop => {
+                                if (!prop.image.startsWith('http')) {
+                                    // Use a placeholder if image URL is invalid
+                                    prop.image = "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=800&q=80";
+                                }
+                            });
+                            
+                            // Add scraped properties to main properties array
+                            properties = [...properties, ...scrapedProperties];
+                            
+                            // Update UI
+                            initListings();
+                            applyFiltersAndSort();
+                            
+                            showToast(`${scrapedProperties.length} properties imported successfully!`, 'success');
+                        } else {
+                            throw new Error('No valid property data found in response');
+                        }
+                    } catch (e) {
+                        console.error('Error parsing property data:', e);
+                        showToast('Error parsing property data', 'error');
+                    }
+                } else {
+                    throw new Error('Failed to fetch property data');
+                }
+            } catch (error) {
+                console.error('Auto-scraping error:', error);
+                showToast('Error auto-scraping properties', 'error');
+            } finally {
+                // Remove notification
+                document.body.removeChild(notification);
+            }
+        }
+
+        // Enhanced OpenRouter API call for investment pitch generation
+        async function generateInvestmentPitch(property, investmentAmount, period) {
+            const prompt = `Create a comprehensive investment pitch for the property: ${property.title}. 
+            Property details: ${property.description}. Located in ${property.country.replace(/-/g, ' ')}, 
+            Type: ${property.type}, Price: R${property.price.toLocaleString('en-ZA')}, 
+            Projected ROI: ${property.roi}%, Bedrooms: ${property.bedrooms}, Year Built: ${property.built}.
+            
+            Investment details: Amount: R${investmentAmount.toLocaleString('en-ZA')}, Period: ${period} years.
+            
+            Please provide:
+            1. Executive summary
+            2. Market analysis
+            3. Financial projections (ROI, cash flow, appreciation)
+            4. Risk assessment
+            5. Investment recommendation
+            
+            Format the response with clear headings and bullet points for a professional investment pitch.`;
+            
+            const response = await callOpenRouterAPI(prompt, 1200);
+            
+            if (response && response.success) {
+                return response.data.message;
+            }
+            
+            return "Unable to generate investment pitch at this time. Please try again later.";
+        }
+
+        // Enhanced PDF generation for investment pitches
+        async function generateInvestmentPitchPDF(property, investmentAmount, period, pitchContent) {
+            try {
+                // Create a container for the PDF content
+                const pdfContainer = document.createElement('div');
+                pdfContainer.style.padding = '20px';
+                pdfContainer.style.backgroundColor = 'white';
+                pdfContainer.style.color = 'var(--secondary)';
+                pdfContainer.innerHTML = `
+                    <h1 style="text-align:center; color:var(--primary); margin-bottom:30px;">Investment Pitch</h1>
+                    
+                    <div style="text-align:center; margin-bottom:30px;">
+                        <h2>${property.title}</h2>
+                        <p style="color:var(--accent); font-size:1.2rem;">${property.country.replace(/-/g, ' ')} | ${property.type}</p>
+                    </div>
+                    
+                    <div style="margin-bottom:30px;">
+                        <img src="${property.image}" style="width:100%; height:auto; border-radius:10px; box-shadow:var(--shadow-lg);">
+                    </div>
+                    
+                    <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:20px; margin-bottom:30px;">
+                        <div style="background:var(--gold-light); padding:15px; border-radius:10px;">
+                            <h3>Property Details</h3>
+                            <p><strong>Type:</strong> ${property.type}</p>
+                            <p><strong>Bedrooms:</strong> ${property.bedrooms}</p>
+                            <p><strong>Year Built:</strong> ${property.built}</p>
+                            <p><strong>Location:</strong> ${property.country.replace(/-/g, ' ')}</p>
+                        </div>
+                        
+                        <div style="background:var(--gold-light); padding:15px; border-radius:10px;">
+                            <h3>Investment Details</h3>
+                            <p><strong>Property Value:</strong> ${formatMoney(property.price, 'ZAR')}</p>
+                            <p><strong>Projected ROI:</strong> ${property.roi}%</p>
+                            <p><strong>Investment Amount:</strong> ${formatMoney(investmentAmount, 'ZAR')}</p>
+                            <p><strong>Investment Period:</strong> ${period} years</p>
+                        </div>
+                    </div>
+                    
+                    <div style="margin-bottom:30px;">
+                        <h3>Property Description</h3>
+                        <p>${property.description || 'No description available.'}</p>
+                    </div>
+                    
+                    <div style="margin-bottom:30px;">
+                        <h3>Investment Analysis</h3>
+                        <div>${pitchContent.replace(/\n/g, '<br>')}</div>
+                    </div>
+                    
+                    <div style="background:var(--gold-light); padding:20px; border-radius:10px; margin-bottom:30px;">
+                        <h3>Financial Projections</h3>
+                        <p>Based on our analysis, this investment shows strong potential with a projected ROI of ${property.roi}% over ${period} years.</p>
+                    </div>
+                    
+                    <div style="text-align:center; color:var(--gray-dark); font-size:0.9rem;">
+                        <p>Generated by Upkeep Handyman Property Investment Platform</p>
+                        <p>${new Date().toLocaleDateString()}</p>
+                    </div>
+                `;
+
+                // Add to document temporarily
+                document.body.appendChild(pdfContainer);
+                
+                // Generate PDF
+                await generatePdfFromHtml(pdfContainer, `${property.title.replace(/\s+/g, '_')}_Investment_Pitch.pdf`);
+                
+                // Remove temporary element
+                document.body.removeChild(pdfContainer);
+                
+                return true;
+            } catch (error) {
+                console.error('Error generating investment pitch PDF:', error);
+                showToast('Error generating investment pitch', 'error');
+                return false;
+            }
+        }
+
+        // Modify the property scraping function to ensure image URLs are valid
+        async function scrapeProperties() {
+            const btn = document.getElementById('scrape-properties');
+            const orig = btn.innerHTML;
+            btn.innerHTML = '<span class="spinner"></span> Scraping...';
+            btn.disabled = true;
+            
+            try {
+                // Show scraping modal
+                $('#scraping-modal').style.display = 'flex';
+                $('#scraping-results').innerHTML = '<div style="text-align:center;padding:20px;"><span class="spinner"></span> Scraping property data...</div>';
+                
+                // Call OpenRouter API to get real property data
+                const response = await callOpenRouterAPI("Find exclusive real estate properties in South Africa and globally with current market data. Return the data in a structured format with properties that have id, title, country, type, roi, price, bedrooms, image, built, and description fields.");
+                
+                if (response && response.success) {
+                    try {
+                        // Try to extract JSON from the response
+                        const message = response.data.message;
+                        const jsonMatch = message.match(/\[[\s\S]*\]/);
+                        
+                        if (jsonMatch) {
+                            const scrapedProperties = JSON.parse(jsonMatch[0]);
+                            
+                            // Ensure all images are properly formatted
+                            scrapedProperties.forEach(prop => {
+                                if (!prop.image.startsWith('http')) {
+                                    // Use a placeholder if image URL is invalid
+                                    prop.image = "https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=800&q=80";
+                                }
+                            });
+                            
+                            // Display scraped properties in modal
+                            $('#scraping-results').innerHTML = '';
+                            scrapedProperties.forEach(prop => {
+                                const propEl = document.createElement('div');
+                                propEl.className = 'scraped-property';
+                                propEl.innerHTML = `
+                                    <img src="${prop.image}" alt="${prop.title}" onerror="this.src='https://images.unsplash.com/photo-1564013799919-ab600027ffc6?auto=format&fit=crop&w=800&q=80'">
+                                    <div>
+                                        <strong>${prop.title}</strong>
+                                        <div>${prop.country.replace(/-/g, ' ')} | ${prop.type}</div>
+                                        <div>ROI: ${prop.roi}% | Price: R${prop.price.toLocaleString('en-ZA')}</div>
+                                    </div>
+                                `;
+                                $('#scraping-results').appendChild(propEl);
+                            });
+                            
+                            // Store scraped properties for import
+                            window.scrapedProperties = scrapedProperties;
+                            
+                            showToast('Property scraping completed!', 'success');
+                        } else {
+                            throw new Error('No valid property data found in response');
+                        }
+                    } catch (e) {
+                        console.error('Error parsing property data:', e);
+                        $('#scraping-results').innerHTML = '<div style="text-align:center;padding:20px;color:var(--error);">Error parsing property data. Please try again.</div>';
+                    }
+                } else {
+                    throw new Error('Failed to fetch property data');
+                }
+            } catch (error) {
+                console.error('Scraping error:', error);
+                showToast('Error scraping properties', 'error');
+                $('#scraping-modal').style.display = 'none';
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = orig;
+            }
+        }
+
+        // Add investment pitch button to property cards
+        function renderProperties(list, containerSel = '#properties-results') {
+            const container = document.querySelector(containerSel);
+            container.innerHTML = '';
+            if (!list.length) {
+                container.innerHTML = '<div style="padding:20px;">No properties found.</div>';
+                return;
+            }
+            list.forEach(p => {
+                const convertedPrice = (currentCurrency === 'ZAR') ? p.price : convertZarTo(p.price, currentCurrency);
+                const card = document.createElement('div');
+                card.className = 'property-card';
+                card.innerHTML = `
+                    <div class="property-image" style="background-image:url('${p.image}')">
+                        <div style="position:absolute; top:12px; right:12px; background:rgba(255,255,255,0.9); color:var(--primary); padding:6px 10px; border-radius:20px; font-weight:600;">${p.type}</div>
+                    </div>
+                    <div class="property-content">
+                        <h3 style="margin-bottom:6px;">${p.title}</h3>
+                        <div style="font-size:0.9rem; color:var(--secondary); margin-bottom:10px;"><i class="fas fa-map-marker-alt"></i> ${p.country.replace(/-/g,' ')}</div>
+                        <div style="display:flex; gap:12px; margin-bottom:8px;">
+                            <div><strong>${p.roi}%</strong><div style="font-size:0.85rem;color:var(--gray-dark)">ROI</div></div>
+                            <div><strong>${p.bedrooms}</strong><div style="font-size:0.85rem;color:var(--gray-dark)">Bedrooms</div></div>
+                        </div>
+                        <div style="font-weight:700; color:var(--gold); margin-bottom:10px;">${formatMoney(convertedPrice, currentCurrency)}</div>
+                        <div style="display:flex; gap:10px; flex-wrap: wrap;">
+                            <button class="btn btn-outline view-details" data-id="${p.id}"><i class="fas fa-info-circle"></i> View Details</button>
+                            <button class="btn btn-primary invest-now" data-id="${p.id}"><i class="fas fa-hand-holding-dollar"></i> Invest</button>
+                            <button class="btn btn-ai generate-pitch" data-id="${p.id}"><i class="fas fa-file-pdf"></i> Investment Pitch</button>
+                        </div>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+
+            // attach listeners for view-details / invest-now
+            container.querySelectorAll('.view-details').forEach(b => b.addEventListener('click', e => {
+                const id = +e.currentTarget.dataset.id;
+                const prop = properties.find(x => x.id === id);
+                if (prop) {
+                    alert(`Property: ${prop.title}\nLocation: ${prop.country.replace(/-/g, ' ')}\nType: ${prop.type}\nROI: ${prop.roi}%\nPrice: ${formatMoney(prop.price, 'ZAR')}\nBedrooms: ${prop.bedrooms}\nYear Built: ${prop.built}\n\nDescription: ${prop.description || 'No description available.'}`);
+                }
+            }));
+            
+            container.querySelectorAll('.invest-now').forEach(b => b.addEventListener('click', e => {
+                const id = +e.currentTarget.dataset.id;
+                const prop = properties.find(x => x.id === id);
+                if (prop) {
+                    document.getElementById('property-select').value = id;
+                    document.getElementById('investment-amount').value = prop.price;
+                    // Switch to investments tab
+                    document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+                    document.querySelector('.nav-tab[data-tab="investments"]').classList.add('active');
+                    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+                    document.getElementById('investments').classList.add('active');
+                    showToast(`Property ${prop.title} selected for investment`, 'success');
+                }
+            }));
+            
+            // Add listener for investment pitch button
+            container.querySelectorAll('.generate-pitch').forEach(b => b.addEventListener('click', async e => {
+                const id = +e.currentTarget.dataset.id;
+                const prop = properties.find(x => x.id === id);
+                if (prop) {
+                    const btn = e.currentTarget;
+                    const orig = btn.innerHTML;
+                    btn.innerHTML = '<span class="spinner"></span> Generating...';
+                    btn.disabled = true;
+                    
+                    try {
+                        // Get investment amount and period from user
+                        const investmentAmount = prop.price;
+                        const period = 5; // Default period
+                        
+                        // Generate investment pitch
+                        const pitchContent = await generateInvestmentPitch(prop, investmentAmount, period);
+                        
+                        // Generate PDF
+                        await generateInvestmentPitchPDF(prop, investmentAmount, period, pitchContent);
+                        
+                        showToast('Investment pitch generated successfully!', 'success');
+                    } catch (error) {
+                        console.error('Error generating investment pitch:', error);
+                        showToast('Error generating investment pitch', 'error');
+                    } finally {
+                        btn.disabled = false;
+                        btn.innerHTML = orig;
+                    }
+                }
+            }));
+        }
+
+        // -- Init: fetch rates, auto-scrape properties & initialize UI --
+        async function init() {
+            await fetchExchangeRates();
+            
+            // Auto-scrape properties on page load
+            await autoScrapePropertiesOnLoad();
+            
+            initListings();
+            applyFiltersAndSort();
+
+            // ... (rest of the init function remains the same) ...
+        }
+
+        // Update the scrape properties button event listener
+        document.getElementById('scrape-properties').addEventListener('click', scrapeProperties);
+
+        // ... (rest of the code remains the same) ...
+    })();
+    </script>
+</body>
+</html>
